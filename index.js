@@ -1,11 +1,13 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import argon2 from 'argon2';
 
-const ALGORITHM = 'aes-256-cbc';
+const ALGORITHM = 'aes-256-gcm';
+const SALT_LENGTH = 16;
 const KEY_LENGTH = 32;
-const IV_LENGTH = 16;
-const PBKDF2_ITERATIONS = 10000;
+const NONCE_LENGTH = 12;
+const AUTH_TAG_LENGTH = 16;
 
 // Function to get password from user
 function getPassword() {
@@ -16,7 +18,7 @@ function getPassword() {
         stdin.setEncoding('utf8');
 
         let password = '';
-        process.stdout.write('enter aes-256-cbc decryption password: ');
+        process.stdout.write('enter aes-256-gcm decryption password: ');
 
         if (stdin.isTTY) {
             // TTY mode - hide password input and read character by character
@@ -62,13 +64,19 @@ function getPassword() {
     });
 }
 
-// Derive key and IV from password using PBKDF2 (matching OpenSSL's behavior)
-function deriveKeyAndIV(password, salt) {
-    const key = crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, KEY_LENGTH + IV_LENGTH, 'sha256');
-    return {
-        key: key.slice(0, KEY_LENGTH),
-        iv: key.slice(KEY_LENGTH, KEY_LENGTH + IV_LENGTH)
-    };
+// Derive key from password using Argon2id (memory-hard, GPU-resistant)
+async function deriveKey(password, salt) {
+    const hash = await argon2.hash(password, {
+        type: argon2.argon2id,
+        salt: salt,
+        saltLength: SALT_LENGTH,
+        hashLength: KEY_LENGTH,
+        timeCost: 3,        // iterations
+        memoryCost: 65536,  // 64 MB (memory-hard)
+        parallelism: 4,     // threads
+        raw: true           // return raw bytes, not encoded
+    });
+    return hash;
 }
 
 // Function to decrypt base64 text
@@ -77,17 +85,23 @@ async function decryptText(encryptedBase64) {
         const password = await getPassword();
         const encryptedBuffer = Buffer.from(encryptedBase64, 'base64');
 
-        // Check for "Salted__" header
-        const saltedPrefix = encryptedBuffer.slice(0, 8).toString('utf8');
-        if (saltedPrefix !== 'Salted__') {
+        // Parse format: aadLength(2) + salt(16) + nonce(12) + authTag(16) + aad + encrypted data
+        const minHeaderLength = 2 + SALT_LENGTH + NONCE_LENGTH + AUTH_TAG_LENGTH;
+        if (encryptedBuffer.length < minHeaderLength) {
             throw new Error('Invalid encrypted data format');
         }
 
-        const salt = encryptedBuffer.slice(8, 16);
-        const encryptedData = encryptedBuffer.slice(16);
+        const aadLength = encryptedBuffer.readUInt16BE(0);
+        const salt = encryptedBuffer.slice(2, 2 + SALT_LENGTH);
+        const nonce = encryptedBuffer.slice(2 + SALT_LENGTH, 2 + SALT_LENGTH + NONCE_LENGTH);
+        const authTag = encryptedBuffer.slice(2 + SALT_LENGTH + NONCE_LENGTH, minHeaderLength);
+        const aad = encryptedBuffer.slice(minHeaderLength, minHeaderLength + aadLength);
+        const encryptedData = encryptedBuffer.slice(minHeaderLength + aadLength);
 
-        const { key, iv } = deriveKeyAndIV(password, salt);
-        const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+        const key = await deriveKey(password, salt);
+        const decipher = crypto.createDecipheriv(ALGORITHM, key, nonce);
+        decipher.setAAD(aad);  // Verify AAD
+        decipher.setAuthTag(authTag);
 
         const decrypted = Buffer.concat([decipher.update(encryptedData), decipher.final()]);
         console.log(decrypted.toString('utf8'));
@@ -111,17 +125,23 @@ async function decryptFile(inputFile) {
 
         const inputData = fs.readFileSync(inputFile);
 
-        // Check for "Salted__" header
-        const saltedPrefix = inputData.slice(0, 8).toString('utf8');
-        if (saltedPrefix !== 'Salted__') {
+        // Parse format: aadLength(2) + salt(16) + nonce(12) + authTag(16) + aad + encrypted data
+        const minHeaderLength = 2 + SALT_LENGTH + NONCE_LENGTH + AUTH_TAG_LENGTH;
+        if (inputData.length < minHeaderLength) {
             throw new Error('Invalid encrypted file format');
         }
 
-        const salt = inputData.slice(8, 16);
-        const encryptedData = inputData.slice(16);
+        const aadLength = inputData.readUInt16BE(0);
+        const salt = inputData.slice(2, 2 + SALT_LENGTH);
+        const nonce = inputData.slice(2 + SALT_LENGTH, 2 + SALT_LENGTH + NONCE_LENGTH);
+        const authTag = inputData.slice(2 + SALT_LENGTH + NONCE_LENGTH, minHeaderLength);
+        const aad = inputData.slice(minHeaderLength, minHeaderLength + aadLength);
+        const encryptedData = inputData.slice(minHeaderLength + aadLength);
 
-        const { key, iv } = deriveKeyAndIV(password, salt);
-        const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+        const key = await deriveKey(password, salt);
+        const decipher = crypto.createDecipheriv(ALGORITHM, key, nonce);
+        decipher.setAAD(aad);  // Verify AAD
+        decipher.setAuthTag(authTag);
 
         const decrypted = Buffer.concat([decipher.update(encryptedData), decipher.final()]);
         fs.writeFileSync(outputFile, decrypted);
