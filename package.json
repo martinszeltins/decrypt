@@ -11,12 +11,29 @@
     "decrypt",
     "decryption",
     "aes",
+    "aes-256-cbc",
     "security",
-    "crypto"
+    "crypto",
+    "cryptography",
+    "decipher",
+    "openssl"
   ],
-  "author": "",
-  "license": "ISC",
+  "author": "Martins Zeltins",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/martinszeltins/decrypt.git"
+  },
+  "homepage": "https://github.com/martinszeltins/decrypt#readme",
+  "bugs": {
+    "url": "https://github.com/martinszeltins/decrypt/issues"
+  },
   "engines": {
     "node": ">=12.0.0"
-  }
+  },
+  "files": [
+    "index.js",
+    "cli.js",
+    "README.md"
+  ]
 }
