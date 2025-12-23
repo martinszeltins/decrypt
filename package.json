@@ -1,0 +1,22 @@
+{
+  "name": "@martinszeltins/decrypt",
+  "version": "1.0.0",
+  "description": "Decrypt text and files encrypted with AES-256-CBC",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "decrypt": "./cli.js"
+  },
+  "keywords": [
+    "decrypt",
+    "decryption",
+    "aes",
+    "security",
+    "crypto"
+  ],
+  "author": "",
+  "license": "ISC",
+  "engines": {
+    "node": ">=12.0.0"
+  }
+}
